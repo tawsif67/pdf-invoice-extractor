@@ -1,6 +1,5 @@
 import io
 import re
-from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -31,93 +30,6 @@ LINE_ITEM_COLUMNS = [
     "Qty",
     "Unit Price",
     "Line Total",
-]
-
-
-@dataclass
-class DemoInvoice:
-    name: str
-    text: str
-    tables: list[list[list[str | None]]]
-
-
-DEMO_INVOICES = [
-    DemoInvoice(
-        name="Northstar_Cloud_Services.pdf",
-        text="""NORTHSTAR CLOUD SERVICES
-        1200 Meridian Avenue, Seattle, WA 98101
-        Invoice #: INV-2026-104
-        Date Issued: 2026-11-15
-        PO Number: PO-88421
-        Bill To: Acme Robotics, Inc.
-
-        Description                         Qty    Unit Price    Line Total
-        Enterprise cloud platform            12       125.00        1500.00
-        Managed security monitoring           3       275.00         825.00
-        Data migration services               1       950.00         950.00
-        Subtotal: 3275.00
-        Tax/GST: 262.00
-        Total Amount Due: $3,537.00
-        """,
-        tables=[
-            [
-                ["Description", "Qty", "Unit Price", "Line Total"],
-                ["Enterprise cloud platform", "12", "$125.00", "$1,500.00"],
-                ["Managed security monitoring", "3", "$275.00", "$825.00"],
-                ["Data migration services", "1", "$950.00", "$950.00"],
-            ]
-        ],
-    ),
-    DemoInvoice(
-        name="Apex_Logistics.pdf",
-        text="""APEX LOGISTICS INTERNATIONAL
-        88 Harbor Way, Rotterdam, Netherlands
-        Invoice Number: INV-8892
-        Invoice Date: 28/11/2026
-        Purchase Order: PO-55270
-
-        Description                         Qty    Unit Price    Line Total
-        International freight                2       220.00         440.00
-        Customs clearance                    1       180.00         180.00
-        Insurance                            1        45.50          45.50
-        Subtotal: 665.50
-        Tax/GST: 53.24
-        Balance Due: EUR 718.74
-        """,
-        tables=[
-            [
-                ["Description", "Qty", "Unit Price", "Line Total"],
-                ["International freight", "2", "EUR 220.00", "EUR 440.00"],
-                ["Customs clearance", "1", "EUR 180.00", "EUR 180.00"],
-                ["Insurance", "1", "EUR 45.50", "EUR 45.50"],
-            ]
-        ],
-    ),
-    DemoInvoice(
-        name="Summit_Office_Supplies.pdf",
-        text="""SUMMIT OFFICE SUPPLIES LTD
-        45 Commerce Street, London
-        Inv #: INV-3301
-        Date: Nov 15, 2026
-        P.O. Number: PO-71304
-
-        Description                         Qty    Unit Price    Line Total
-        Ergonomic task chairs                8       149.99        1199.92
-        Standing desks                       4       389.00        1556.00
-        Installation and setup               1       275.00         275.00
-        Subtotal: 3030.92
-        Tax/GST: 606.18
-        Grand Total: £3,637.10
-        """,
-        tables=[
-            [
-                ["Description", "Qty", "Unit Price", "Line Total"],
-                ["Ergonomic task chairs", "8", "£149.99", "£1,199.92"],
-                ["Standing desks", "4", "£389.00", "£1,556.00"],
-                ["Installation and setup", "1", "£275.00", "£275.00"],
-            ]
-        ],
-    ),
 ]
 
 
@@ -343,6 +255,7 @@ def parse_text_line_items(
 def validate_invoice(
     fields: dict[str, object],
     line_items: list[dict[str, object]],
+    tolerance: Decimal = Decimal("0.05"),
 ) -> tuple[list[str], str]:
     warnings: list[str] = []
     required_fields = [
@@ -369,7 +282,7 @@ def validate_invoice(
     total = parse_amount(fields["Total Amount"])
     if subtotal is not None and tax is not None and total is not None:
         calculated_total = subtotal + tax
-        if abs(calculated_total - total) > Decimal("0.05"):
+        if abs(calculated_total - total) > tolerance:
             warnings.append(
                 "Subtotal + Tax does not match Total Amount "
                 f"({calculated_total:.2f} vs {total:.2f})"
@@ -472,25 +385,29 @@ def build_summary_dataframe(rows: list[dict[str, Any]]) -> pd.DataFrame:
     return dataframe
 
 
-def rebuild_summary_status(dataframe: pd.DataFrame) -> pd.DataFrame:
+def rebuild_summary_status(
+    dataframe: pd.DataFrame,
+    tolerance: Decimal,
+    line_items: pd.DataFrame,
+) -> pd.DataFrame:
     updated = dataframe.copy()
     status_values: list[list[str]] = []
     for row in updated.itertuples(index=False):
         fields = {
-            "Vendor Name": row._1,
-            "Invoice Number": row._2,
-            "Invoice Date": row._3,
-            "PO Number": row._4,
-            "Subtotal": row._5,
-            "Tax/GST": row._6,
-            "Total Amount": row._7,
+            "Vendor Name": row[1],
+            "Invoice Number": row[2],
+            "Invoice Date": row[3],
+            "PO Number": row[4],
+            "Subtotal": row[5],
+            "Tax/GST": row[6],
+            "Total Amount": row[7],
         }
         file_items = [
             item
-            for item in st.session_state["line_items_data"].to_dict("records")
-            if item["Filename"] == row._0
+            for item in line_items.to_dict("records")
+            if item["Filename"] == row[0]
         ]
-        warnings, status = validate_invoice(fields, file_items)
+        warnings, status = validate_invoice(fields, file_items, tolerance)
         status_values.append([status])
     updated["Status"] = status_values
     return updated
@@ -499,32 +416,40 @@ def rebuild_summary_status(dataframe: pd.DataFrame) -> pd.DataFrame:
 def collect_validation_warnings(
     dataframe: pd.DataFrame,
     line_items: pd.DataFrame,
+    tolerance: Decimal,
 ) -> list[str]:
     warnings: list[str] = []
     line_item_records = line_items.to_dict("records")
     for row in dataframe.itertuples(index=False):
         fields = {
-            "Vendor Name": row._1,
-            "Invoice Number": row._2,
-            "Invoice Date": row._3,
-            "PO Number": row._4,
-            "Subtotal": row._5,
-            "Tax/GST": row._6,
-            "Total Amount": row._7,
+            "Vendor Name": row[1],
+            "Invoice Number": row[2],
+            "Invoice Date": row[3],
+            "PO Number": row[4],
+            "Subtotal": row[5],
+            "Tax/GST": row[6],
+            "Total Amount": row[7],
         }
         file_items = [
             item
             for item in line_item_records
-            if item["Filename"] == row._0
+            if item["Filename"] == row[0]
         ]
-        file_warnings, _ = validate_invoice(fields, file_items)
+        file_warnings, _ = validate_invoice(fields, file_items, tolerance)
         warnings.extend(
-            f"{row._0}: {warning}" for warning in file_warnings
+            f"{row[0]}: {warning}" for warning in file_warnings
         )
     return warnings
 
 
-def build_excel(summary: pd.DataFrame, line_items: pd.DataFrame) -> bytes:
+def build_excel(
+    summary: pd.DataFrame,
+    line_items: pd.DataFrame,
+    include_line_items: bool,
+    include_summary_kpis: bool,
+    total_value: Decimal,
+    warning_count: int,
+) -> bytes:
     workbook = Workbook()
     summary_sheet = workbook.active
     summary_sheet.title = "Invoice Summary"
@@ -543,15 +468,30 @@ def build_excel(summary: pd.DataFrame, line_items: pd.DataFrame) -> bytes:
     for row in summary_export.itertuples(index=False, name=None):
         summary_sheet.append(list(row))
 
-    line_sheet = workbook.create_sheet("All Line Items")
-    line_sheet.append(list(line_items.columns))
-    for cell in line_sheet[1]:
-        cell.fill = header_fill
-        cell.font = header_font
-    for row in line_items.itertuples(index=False, name=None):
-        line_sheet.append(list(row))
+    sheets = [summary_sheet]
+    if include_summary_kpis:
+        kpi_sheet = workbook.create_sheet("Summary KPIs")
+        kpi_sheet.append(["Metric", "Value"])
+        kpi_sheet.append(["Files Processed", len(summary)])
+        kpi_sheet.append(["Total Value", float(total_value)])
+        kpi_sheet.append(["Line Items Extracted", len(line_items)])
+        kpi_sheet.append(["Validation Warnings", warning_count])
+        for cell in kpi_sheet[1]:
+            cell.fill = header_fill
+            cell.font = header_font
+        sheets.append(kpi_sheet)
 
-    for sheet in (summary_sheet, line_sheet):
+    if include_line_items:
+        line_sheet = workbook.create_sheet("All Line Items")
+        line_sheet.append(list(line_items.columns))
+        for cell in line_sheet[1]:
+            cell.fill = header_fill
+            cell.font = header_font
+        for row in line_items.itertuples(index=False, name=None):
+            line_sheet.append(list(row))
+        sheets.append(line_sheet)
+
+    for sheet in sheets:
         for column_index, column_name in enumerate(sheet[1], start=1):
             value_lengths = [
                 len(
@@ -586,6 +526,38 @@ def get_file_signature(files: list[Any]) -> tuple[tuple[str, int, str], ...]:
     )
 
 
+def format_invoice_date(value: object, date_format: str) -> str:
+    if not isinstance(value, str) or value == NOT_FOUND:
+        return NOT_FOUND
+    if date_format == "Original":
+        return value
+
+    parsed = None
+    for date_pattern in (
+        "%Y-%m-%d",
+        "%m/%d/%Y",
+        "%d/%m/%Y",
+        "%b %d, %Y",
+        "%B %d, %Y",
+    ):
+        try:
+            parsed = pd.to_datetime(value, format=date_pattern).date()
+            break
+        except ValueError:
+            continue
+
+    if parsed is None:
+        return value
+    if date_format == "YYYY-MM-DD":
+        return parsed.strftime("%Y-%m-%d")
+    return parsed.strftime("%m/%d/%Y")
+
+
+def sanitize_filename(value: str) -> str:
+    cleaned = re.sub(r"[^\w.-]+", "_", value.strip())
+    return cleaned.strip("._") or "extracted_invoices"
+
+
 def load_documents(files: list[Any]) -> tuple[
     list[dict[str, Any]],
     list[dict[str, object]],
@@ -607,29 +579,6 @@ def load_documents(files: list[Any]) -> tuple[
     return rows, items, warnings, raw_text
 
 
-def load_demo_documents() -> tuple[
-    list[dict[str, Any]],
-    list[dict[str, object]],
-    list[str],
-    dict[str, str],
-]:
-    rows: list[dict[str, Any]] = []
-    items: list[dict[str, object]] = []
-    warnings: list[str] = []
-    raw_text: dict[str, str] = {}
-    for invoice in DEMO_INVOICES:
-        row, file_items, file_warnings, text = process_document(
-            invoice.name,
-            invoice.text,
-            invoice.tables,
-        )
-        rows.append(row)
-        items.extend(file_items)
-        warnings.extend(f"{invoice.name}: {warning}" for warning in file_warnings)
-        raw_text[invoice.name] = text
-    return rows, items, warnings, raw_text
-
-
 st.set_page_config(
     page_title="InvoiceFlow — PDF to Excel",
     page_icon=":material/receipt_long:",
@@ -640,51 +589,108 @@ st.session_state.setdefault("summary_data", pd.DataFrame(columns=SUMMARY_COLUMNS
 st.session_state.setdefault("line_items_data", pd.DataFrame(columns=LINE_ITEM_COLUMNS))
 st.session_state.setdefault("raw_text", {})
 st.session_state.setdefault("warnings", [])
-st.session_state.setdefault("demo_mode", False)
 
-with st.container(border=True):
-    st.title(
-        "InvoiceFlow — PDF to Excel",
-        icon=":material/receipt_long:",
-    )
-    st.caption(
-        "Turn complex commercial invoices into validated, export-ready spreadsheets."
-    )
+st.html(
+    """
+    <style>
+    .invoiceflow-hero {
+        padding: 2.1rem 2.2rem;
+        border-radius: 18px;
+        color: white;
+        background: linear-gradient(120deg, #1E3A8A 0%, #0EA5E9 100%);
+        box-shadow: 0 12px 32px rgba(30, 58, 138, 0.18);
+    }
+    .invoiceflow-hero h1 {
+        margin: 0 0 0.45rem;
+        color: white;
+        font-size: clamp(2rem, 4vw, 3.25rem);
+        line-height: 1.1;
+    }
+    .invoiceflow-hero p {
+        margin: 0;
+        color: rgba(255, 255, 255, 0.92);
+        font-size: 1.05rem;
+    }
+    .st-key-kpi-files { border-left: 5px solid #2563EB !important; background: #EFF6FF; }
+    .st-key-kpi-value { border-left: 5px solid #10B981 !important; background: #ECFDF5; }
+    .st-key-kpi-items { border-left: 5px solid #6366F1 !important; background: #EEF2FF; }
+    .st-key-kpi-warnings { border-left: 5px solid #F59E0B !important; background: #FFFBEB; }
+    .st-key-kpi-clear { border-left: 5px solid #10B981 !important; background: #ECFDF5; }
+    </style>
+    """
+)
+st.html(
+    """
+    <div class="invoiceflow-hero">
+        <h1>InvoiceFlow — PDF to Excel</h1>
+        <p>Upload commercial invoices, validate every total, and export a clean workbook in minutes.</p>
+    </div>
+    """
+)
 
 with st.sidebar:
-    st.header("Quick start")
-    st.markdown(
-        """
-1. Upload one or more PDFs or try the demo.
-2. Review and edit extracted values.
-3. Export the summary and line items.
+    st.header("Controls")
+    with st.expander("Quick Start Guide", expanded=True):
+        st.markdown(
+            """
+1. Upload one or more PDF invoices.
+2. Review extracted fields and validation.
+3. Download your Excel or CSV export.
 """
-    )
+        )
+
+    st.subheader("Display & Formatting")
     currency_symbol = st.selectbox(
         "Currency symbol",
-        ["$", "€", "£"],
+        ["$", "€", "£", "CAD $"],
         index=0,
     )
-    hide_verified = st.toggle("Hide verified rows", value=False)
+    date_format = st.selectbox(
+        "Date format",
+        ["Original", "YYYY-MM-DD", "MM/DD/YYYY"],
+        index=0,
+    )
 
-uploader_column, demo_column = st.columns([3, 1], vertical_alignment="bottom")
-with uploader_column:
-    uploaded_files = st.file_uploader(
-        "Upload invoice PDFs",
-        type=["pdf"],
-        accept_multiple_files=True,
-        help="Upload one or more commercial invoices.",
+    st.subheader("Validation Settings")
+    tolerance = st.slider(
+        "Math tolerance",
+        min_value=0.01,
+        max_value=1.00,
+        value=0.05,
+        step=0.01,
+        format="$%.2f",
     )
-with demo_column:
-    demo_clicked = st.button(
-        "Try with 3 Sample Invoices",
-        icon=":material/play_arrow:",
-        type="primary",
-        width="stretch",
+
+    st.subheader("Table Filter")
+    table_filter = st.segmented_control(
+        "Invoice status",
+        ["All Invoices", "Needs Review Only", "Verified Only"],
+        default="All Invoices",
+        label_visibility="collapsed",
     )
+
+    st.subheader("Export Options")
+    include_line_items = st.checkbox(
+        "Include Line Items sheet in Excel",
+        value=True,
+    )
+    include_summary_kpis = st.checkbox(
+        "Include Summary KPIs sheet",
+        value=True,
+    )
+    export_filename = st.text_input(
+        "Export filename",
+        value="extracted_invoices",
+    )
+
+uploaded_files = st.file_uploader(
+    "Upload invoice PDFs",
+    type=["pdf"],
+    accept_multiple_files=True,
+    help="Upload one or more commercial invoices.",
+)
 
 if uploaded_files:
-    st.session_state["demo_mode"] = False
     signature = get_file_signature(uploaded_files)
     if st.session_state.get("upload_signature") != signature:
         rows, items, warnings, raw_text = load_documents(uploaded_files)
@@ -696,28 +702,60 @@ if uploaded_files:
         )
         st.session_state["warnings"] = warnings
         st.session_state["raw_text"] = raw_text
-elif demo_clicked:
-    st.session_state["demo_mode"] = True
-    rows, items, warnings, raw_text = load_demo_documents()
+elif "upload_signature" in st.session_state:
     st.session_state["upload_signature"] = None
-    st.session_state["summary_data"] = build_summary_dataframe(rows)
+    st.session_state["summary_data"] = pd.DataFrame(columns=SUMMARY_COLUMNS)
     st.session_state["line_items_data"] = pd.DataFrame(
-        items,
-        columns=LINE_ITEM_COLUMNS,
+        columns=LINE_ITEM_COLUMNS
     )
-    st.session_state["warnings"] = warnings
-    st.session_state["raw_text"] = raw_text
+    st.session_state["warnings"] = []
+    st.session_state["raw_text"] = {}
 
 summary = st.session_state["summary_data"]
 line_items = st.session_state["line_items_data"]
-warnings = st.session_state["warnings"]
 raw_text = st.session_state["raw_text"]
+tolerance_decimal = Decimal(str(tolerance))
+if not summary.empty:
+    summary = rebuild_summary_status(summary, tolerance_decimal, line_items)
+    st.session_state["summary_data"] = summary
+warnings = collect_validation_warnings(
+    summary,
+    line_items,
+    tolerance_decimal,
+)
+st.session_state["warnings"] = warnings
 
 if summary.empty:
-    st.info(
-        "Upload PDF invoices or use the sample invoices to explore InvoiceFlow.",
-        icon=":material/upload_file:",
-    )
+    st.subheader("How InvoiceFlow works")
+    onboarding_columns = st.columns(3)
+    onboarding = [
+        ("1", "Drop PDFs", "Upload one or many commercial invoices.", "upload_file"),
+        (
+            "2",
+            "Auto-Validate & Edit",
+            "Review fields, line items, and math checks.",
+            "fact_check",
+        ),
+        (
+            "3",
+            "Download Excel",
+            "Export a clean, structured workbook.",
+            "download",
+        ),
+    ]
+    for column, (number, title, description, icon) in zip(
+        onboarding_columns, onboarding
+    ):
+        with column:
+            with st.container(border=True):
+                st.caption(f"Step {number}")
+                st.subheader(title)
+                st.write(description)
+                st.badge(
+                    "Ready",
+                    icon=f":material/{icon}:",
+                    color="blue",
+                )
     st.stop()
 
 total_value = sum(
@@ -725,16 +763,29 @@ total_value = sum(
 )
 metric_columns = st.columns(4)
 with metric_columns[0]:
-    with st.container(border=True):
+    with st.container(border=True, key="kpi-files"):
+        st.badge("Files", icon=":material/upload_file:", color="blue")
         st.metric("Files Processed", len(summary))
 with metric_columns[1]:
-    with st.container(border=True):
+    with st.container(border=True, key="kpi-value"):
+        st.badge("Revenue", icon=":material/payments:", color="green")
         st.metric("Total Value", f"{currency_symbol}{total_value:,.2f}")
 with metric_columns[2]:
-    with st.container(border=True):
+    with st.container(border=True, key="kpi-items"):
+        st.badge("Items", icon=":material/list_alt:", color="violet")
         st.metric("Line Items Extracted", len(line_items))
 with metric_columns[3]:
-    with st.container(border=True):
+    warning_key = "kpi-warnings" if len(warnings) else "kpi-clear"
+    with st.container(border=True, key=warning_key):
+        st.badge(
+            "Validation",
+            icon=(
+                ":material/warning:"
+                if len(warnings)
+                else ":material/check_circle:"
+            ),
+            color="orange" if len(warnings) else "green",
+        )
         st.metric("Validation Warnings", len(warnings))
 
 summary_tab, line_items_tab, inspector_tab = st.tabs(
@@ -751,11 +802,20 @@ with summary_tab:
         st.subheader("Invoice summary")
         st.caption("Edit extracted values directly. Validation updates after each edit.")
 
-        visible_summary = summary
-        if hide_verified:
-            visible_summary = summary[
-                summary["Status"].apply(
-                    lambda status: status != ["✅ Verified"]
+        visible_summary = summary.copy()
+        visible_summary["Invoice Date"] = visible_summary["Invoice Date"].map(
+            lambda value: format_invoice_date(value, date_format)
+        )
+        if table_filter == "Needs Review Only":
+            visible_summary = visible_summary[
+                visible_summary["Status"].apply(
+                    lambda status: status == ["⚠️ Review Needed"]
+                )
+            ]
+        elif table_filter == "Verified Only":
+            visible_summary = visible_summary[
+                visible_summary["Status"].apply(
+                    lambda status: status == ["✅ Verified"]
                 )
             ]
 
@@ -793,14 +853,23 @@ with summary_tab:
             alt="Editable invoice summary with validation status",
         )
 
-        if not edited_summary.equals(summary):
+        edited_rows = st.session_state.get("summary_editor", {}).get(
+            "edited_rows",
+            {},
+        )
+        if edited_rows:
             updated_summary = summary.copy()
             updated_summary.update(edited_summary)
-            updated_summary = rebuild_summary_status(updated_summary)
+            updated_summary = rebuild_summary_status(
+                updated_summary,
+                tolerance_decimal,
+                line_items,
+            )
             st.session_state["summary_data"] = updated_summary
             st.session_state["warnings"] = collect_validation_warnings(
                 updated_summary,
                 line_items,
+                tolerance_decimal,
             )
 
         if warnings:
@@ -814,26 +883,39 @@ with summary_tab:
         export_columns = st.columns(2)
         with export_columns[0]:
             excel_summary = summary.copy()
+            excel_summary["Invoice Date"] = excel_summary["Invoice Date"].map(
+                lambda value: format_invoice_date(value, date_format)
+            )
             excel_summary["Status"] = excel_summary["Status"].map(
                 lambda value: value[0] if isinstance(value, list) and value else ""
             )
             st.download_button(
                 "Download Excel (.xlsx)",
-                data=build_excel(excel_summary, line_items),
-                file_name="invoiceflow_export.xlsx",
+                data=build_excel(
+                    excel_summary,
+                    line_items,
+                    include_line_items,
+                    include_summary_kpis,
+                    total_value,
+                    len(warnings),
+                ),
+                file_name=f"{sanitize_filename(export_filename)}.xlsx",
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 icon=":material/download:",
                 width="stretch",
             )
         with export_columns[1]:
             csv_summary = summary.copy()
+            csv_summary["Invoice Date"] = csv_summary["Invoice Date"].map(
+                lambda value: format_invoice_date(value, date_format)
+            )
             csv_summary["Status"] = csv_summary["Status"].map(
                 lambda value: value[0] if isinstance(value, list) and value else ""
             )
             st.download_button(
                 "Download CSV (.csv)",
                 data=csv_summary.to_csv(index=False).encode("utf-8"),
-                file_name="invoiceflow_summary.csv",
+                file_name=f"{sanitize_filename(export_filename)}.csv",
                 mime="text/csv",
                 icon=":material/download:",
                 width="stretch",
@@ -893,6 +975,8 @@ with inspector_tab:
                             if pd.notna(value)
                             else NOT_FOUND
                         )
+                    elif field == "Invoice Date":
+                        value = format_invoice_date(value, date_format)
                     st.text_input(
                         field,
                         value=str(value),
