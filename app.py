@@ -275,7 +275,7 @@ def validate_invoice(
             or (isinstance(value, str) and not value.strip())
             or (not isinstance(value, (list, dict)) and pd.isna(value))
         ):
-            warnings.append(f"Missing {field}")
+            warnings.append(f"We couldn't find {field.lower()}.")
 
     subtotal = parse_amount(fields["Subtotal"])
     tax = parse_amount(fields["Tax/GST"])
@@ -284,13 +284,22 @@ def validate_invoice(
         calculated_total = subtotal + tax
         if abs(calculated_total - total) > tolerance:
             warnings.append(
-                "Subtotal + Tax does not match Total Amount "
-                f"({calculated_total:.2f} vs {total:.2f})"
+                "The numbers don't add up "
+                f"({calculated_total:.2f} instead of {total:.2f})."
             )
     if not line_items:
-        warnings.append("No line items extracted")
+        warnings.append("We couldn't find any itemized charges.")
 
-    status = "✅ Verified" if not warnings else "⚠️ Review Needed"
+    if not warnings:
+        status = "✅ Ready"
+    elif any(
+        warning.startswith("We couldn't find")
+        or warning.startswith("We couldn't find any")
+        for warning in warnings
+    ):
+        status = "⚠️ Missing Info"
+    else:
+        status = "⚠️ Check Total"
     return warnings, status
 
 
@@ -349,7 +358,7 @@ def extract_pdf(
             "Subtotal": None,
             "Tax/GST": None,
             "Total Amount": None,
-            "Status": "⚠️ Review Needed",
+            "Status": "⚠️ Missing Info",
         }
         return (
             fields,
@@ -368,7 +377,7 @@ def extract_pdf(
             "Subtotal": None,
             "Tax/GST": None,
             "Total Amount": None,
-            "Status": "⚠️ Review Needed",
+            "Status": "⚠️ Missing Info",
         }
         return fields, [], [f"No readable text found in {uploaded_file.name}"], ""
 
@@ -472,10 +481,10 @@ def build_excel(
     if include_summary_kpis:
         kpi_sheet = workbook.create_sheet("Summary KPIs")
         kpi_sheet.append(["Metric", "Value"])
-        kpi_sheet.append(["Files Processed", len(summary)])
-        kpi_sheet.append(["Total Value", float(total_value)])
-        kpi_sheet.append(["Line Items Extracted", len(line_items)])
-        kpi_sheet.append(["Validation Warnings", warning_count])
+        kpi_sheet.append(["Invoices Uploaded", len(summary)])
+        kpi_sheet.append(["Total Spend", float(total_value)])
+        kpi_sheet.append(["Items Found", len(line_items)])
+        kpi_sheet.append(["Needs a Quick Check", warning_count])
         for cell in kpi_sheet[1]:
             cell.fill = header_fill
             cell.font = header_font
@@ -555,7 +564,7 @@ def format_invoice_date(value: object, date_format: str) -> str:
 
 def sanitize_filename(value: str) -> str:
     cleaned = re.sub(r"[^\w.-]+", "_", value.strip())
-    return cleaned.strip("._") or "extracted_invoices"
+    return cleaned.strip("._") or "my_invoices"
 
 
 def load_documents(files: list[Any]) -> tuple[
@@ -614,7 +623,7 @@ st.html(
     .st-key-kpi-files { border-left: 5px solid #2563EB !important; background: #EFF6FF; }
     .st-key-kpi-value { border-left: 5px solid #10B981 !important; background: #ECFDF5; }
     .st-key-kpi-items { border-left: 5px solid #6366F1 !important; background: #EEF2FF; }
-    .st-key-kpi-warnings { border-left: 5px solid #F59E0B !important; background: #FFFBEB; }
+    .st-key-kpi-check { border-left: 5px solid #F59E0B !important; background: #FFFBEB; }
     .st-key-kpi-clear { border-left: 5px solid #10B981 !important; background: #ECFDF5; }
     </style>
     """
@@ -629,65 +638,50 @@ st.html(
 )
 
 with st.sidebar:
-    st.header("Controls")
-    with st.expander("Quick Start Guide", expanded=True):
-        st.markdown(
-            """
-1. Upload one or more PDF invoices.
-2. Review extracted fields and validation.
-3. Download your Excel or CSV export.
-"""
-        )
-
-    st.subheader("Display & Formatting")
+    st.header("Make it yours")
     currency_symbol = st.selectbox(
-        "Currency symbol",
+        "Currency",
         ["$", "€", "£", "CAD $"],
         index=0,
+        help="Choose the money symbol.",
     )
-    date_format = st.selectbox(
-        "Date format",
-        ["Original", "YYYY-MM-DD", "MM/DD/YYYY"],
-        index=0,
-    )
-
-    st.subheader("Validation Settings")
-    tolerance = st.slider(
-        "Math tolerance",
-        min_value=0.01,
-        max_value=1.00,
-        value=0.05,
-        step=0.01,
-        format="$%.2f",
-    )
-
-    st.subheader("Table Filter")
     table_filter = st.segmented_control(
-        "Invoice status",
-        ["All Invoices", "Needs Review Only", "Verified Only"],
+        "Show",
+        ["All Invoices", "Only ones needing a check"],
         default="All Invoices",
         label_visibility="collapsed",
-    )
-
-    st.subheader("Export Options")
-    include_line_items = st.checkbox(
-        "Include Line Items sheet in Excel",
-        value=True,
-    )
-    include_summary_kpis = st.checkbox(
-        "Include Summary KPIs sheet",
-        value=True,
+        help="Choose which invoices to show.",
     )
     export_filename = st.text_input(
-        "Export filename",
-        value="extracted_invoices",
+        "Spreadsheet File Name",
+        value="my_invoices",
+        help="Name your downloaded spreadsheet.",
     )
 
+    with st.expander("More export options"):
+        date_format = st.selectbox(
+            "Date style",
+            ["Original", "YYYY-MM-DD", "MM/DD/YYYY"],
+            index=0,
+            help="Choose how dates should look.",
+        )
+        include_line_items = st.checkbox(
+            "Add the itemized list",
+            value=True,
+            help="Add every item to your spreadsheet.",
+        )
+        include_summary_kpis = st.checkbox(
+            "Add a quick totals page",
+            value=True,
+            help="Add a short totals page.",
+        )
+
+st.subheader("Step 1: Drop your PDF invoices below")
 uploaded_files = st.file_uploader(
-    "Upload invoice PDFs",
+    "Choose your PDF invoices",
     type=["pdf"],
     accept_multiple_files=True,
-    help="Upload one or more commercial invoices.",
+    help="Add one or more PDF invoices.",
 )
 
 if uploaded_files:
@@ -714,7 +708,7 @@ elif "upload_signature" in st.session_state:
 summary = st.session_state["summary_data"]
 line_items = st.session_state["line_items_data"]
 raw_text = st.session_state["raw_text"]
-tolerance_decimal = Decimal(str(tolerance))
+tolerance_decimal = Decimal("0.05")
 if not summary.empty:
     summary = rebuild_summary_status(summary, tolerance_decimal, line_items)
     st.session_state["summary_data"] = summary
@@ -726,96 +720,94 @@ warnings = collect_validation_warnings(
 st.session_state["warnings"] = warnings
 
 if summary.empty:
-    st.subheader("How InvoiceFlow works")
-    onboarding_columns = st.columns(3)
-    onboarding = [
-        ("1", "Drop PDFs", "Upload one or many commercial invoices.", "upload_file"),
-        (
-            "2",
-            "Auto-Validate & Edit",
-            "Review fields, line items, and math checks.",
-            "fact_check",
-        ),
-        (
-            "3",
-            "Download Excel",
-            "Export a clean, structured workbook.",
-            "download",
-        ),
-    ]
-    for column, (number, title, description, icon) in zip(
-        onboarding_columns, onboarding
-    ):
-        with column:
-            with st.container(border=True):
-                st.caption(f"Step {number}")
-                st.subheader(title)
-                st.write(description)
-                st.badge(
-                    "Ready",
-                    icon=f":material/{icon}:",
-                    color="blue",
-                )
+    st.info(
+        "Add your invoices above. We'll read them and show what needs your attention.",
+        icon=":material/upload_file:",
+    )
     st.stop()
 
 total_value = sum(
     (parse_amount(value) or Decimal("0")) for value in summary["Total Amount"]
 )
+needs_check_count = int(
+    summary["Status"].apply(lambda status: status != ["✅ Ready"]).sum()
+)
 metric_columns = st.columns(4)
 with metric_columns[0]:
     with st.container(border=True, key="kpi-files"):
-        st.badge("Files", icon=":material/upload_file:", color="blue")
-        st.metric("Files Processed", len(summary))
+        st.badge("Invoices", icon=":material/upload_file:", color="blue")
+        st.metric("Invoices Uploaded", len(summary))
 with metric_columns[1]:
     with st.container(border=True, key="kpi-value"):
-        st.badge("Revenue", icon=":material/payments:", color="green")
-        st.metric("Total Value", f"{currency_symbol}{total_value:,.2f}")
+        st.badge("Spend", icon=":material/payments:", color="green")
+        st.metric("Total Spend", f"{currency_symbol}{total_value:,.2f}")
 with metric_columns[2]:
     with st.container(border=True, key="kpi-items"):
         st.badge("Items", icon=":material/list_alt:", color="violet")
-        st.metric("Line Items Extracted", len(line_items))
+        st.metric("Items Found", len(line_items))
 with metric_columns[3]:
-    warning_key = "kpi-warnings" if len(warnings) else "kpi-clear"
+    warning_key = "kpi-check" if needs_check_count else "kpi-clear"
     with st.container(border=True, key=warning_key):
         st.badge(
-            "Validation",
+            "Quick Check",
             icon=(
                 ":material/warning:"
-                if len(warnings)
+                if needs_check_count
                 else ":material/check_circle:"
             ),
-            color="orange" if len(warnings) else "green",
+            color="orange" if needs_check_count else "green",
         )
-        st.metric("Validation Warnings", len(warnings))
+        st.metric("Needs a Quick Check", needs_check_count)
+
+st.subheader("Step 2: Review or fix any highlighted numbers")
+st.caption(
+    "Click any cell to type a correction. We will recheck the totals for you."
+)
 
 summary_tab, line_items_tab, inspector_tab = st.tabs(
     [
-        ":material/table_view: Summary & Export",
-        ":material/list_alt: Line Items",
-        ":material/document_search: Document Inspector",
+        ":material/table_view: 1. Review & Download",
+        ":material/list_alt: 2. Itemized Breakdown",
+        ":material/document_search: 3. Check Original PDF",
     ],
     on_change="rerun",
 )
 
 with summary_tab:
     if summary_tab.open:
-        st.subheader("Invoice summary")
-        st.caption("Edit extracted values directly. Validation updates after each edit.")
+        st.subheader("Step 3: Download your spreadsheet")
+        excel_summary = summary.copy()
+        excel_summary["Invoice Date"] = excel_summary["Invoice Date"].map(
+            lambda value: format_invoice_date(value, date_format)
+        )
+        excel_summary["Status"] = excel_summary["Status"].map(
+            lambda value: value[0] if isinstance(value, list) and value else ""
+        )
+        st.download_button(
+            "Download Excel (.xlsx)",
+            data=build_excel(
+                excel_summary,
+                line_items,
+                include_line_items,
+                include_summary_kpis,
+                total_value,
+                needs_check_count,
+            ),
+            file_name=f"{sanitize_filename(export_filename)}.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            icon=":material/download:",
+            type="primary",
+            width="stretch",
+        )
 
         visible_summary = summary.copy()
         visible_summary["Invoice Date"] = visible_summary["Invoice Date"].map(
             lambda value: format_invoice_date(value, date_format)
         )
-        if table_filter == "Needs Review Only":
+        if table_filter == "Only ones needing a check":
             visible_summary = visible_summary[
                 visible_summary["Status"].apply(
-                    lambda status: status == ["⚠️ Review Needed"]
-                )
-            ]
-        elif table_filter == "Verified Only":
-            visible_summary = visible_summary[
-                visible_summary["Status"].apply(
-                    lambda status: status == ["✅ Verified"]
+                    lambda status: status != ["✅ Ready"]
                 )
             ]
 
@@ -845,8 +837,8 @@ with summary_tab:
                     step=0.01,
                 ),
                 "Status": st.column_config.MultiselectColumn(
-                    options=["✅ Verified", "⚠️ Review Needed"],
-                    color=["green", "orange"],
+                    options=["✅ Ready", "⚠️ Check Total", "⚠️ Missing Info"],
+                    color=["green", "orange", "orange"],
                     disabled=True,
                 ),
             },
@@ -874,52 +866,27 @@ with summary_tab:
 
         if warnings:
             with st.expander(
-                f"{len(warnings)} validation warning(s)",
+                f"{len(warnings)} thing(s) to check",
                 icon=":material/warning:",
             ):
                 for warning in warnings:
                     st.warning(warning, icon=":material/error:")
 
-        export_columns = st.columns(2)
-        with export_columns[0]:
-            excel_summary = summary.copy()
-            excel_summary["Invoice Date"] = excel_summary["Invoice Date"].map(
-                lambda value: format_invoice_date(value, date_format)
-            )
-            excel_summary["Status"] = excel_summary["Status"].map(
-                lambda value: value[0] if isinstance(value, list) and value else ""
-            )
-            st.download_button(
-                "Download Excel (.xlsx)",
-                data=build_excel(
-                    excel_summary,
-                    line_items,
-                    include_line_items,
-                    include_summary_kpis,
-                    total_value,
-                    len(warnings),
-                ),
-                file_name=f"{sanitize_filename(export_filename)}.xlsx",
-                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                icon=":material/download:",
-                width="stretch",
-            )
-        with export_columns[1]:
-            csv_summary = summary.copy()
-            csv_summary["Invoice Date"] = csv_summary["Invoice Date"].map(
-                lambda value: format_invoice_date(value, date_format)
-            )
-            csv_summary["Status"] = csv_summary["Status"].map(
-                lambda value: value[0] if isinstance(value, list) and value else ""
-            )
-            st.download_button(
-                "Download CSV (.csv)",
-                data=csv_summary.to_csv(index=False).encode("utf-8"),
-                file_name=f"{sanitize_filename(export_filename)}.csv",
-                mime="text/csv",
-                icon=":material/download:",
-                width="stretch",
-            )
+        csv_summary = summary.copy()
+        csv_summary["Invoice Date"] = csv_summary["Invoice Date"].map(
+            lambda value: format_invoice_date(value, date_format)
+        )
+        csv_summary["Status"] = csv_summary["Status"].map(
+            lambda value: value[0] if isinstance(value, list) and value else ""
+        )
+        st.download_button(
+            "Download CSV (.csv)",
+            data=csv_summary.to_csv(index=False).encode("utf-8"),
+            file_name=f"{sanitize_filename(export_filename)}.csv",
+            mime="text/csv",
+            icon=":material/download:",
+            width="stretch",
+        )
 
 with line_items_tab:
     if line_items_tab.open:
@@ -988,10 +955,10 @@ with inspector_tab:
                     status[0],
                     icon=(
                         ":material/check_circle:"
-                        if status == ["✅ Verified"]
+                        if status == ["✅ Ready"]
                         else ":material/warning:"
                     ),
-                    color="green" if status == ["✅ Verified"] else "orange",
+                    color="green" if status == ["✅ Ready"] else "orange",
                 )
 
         with inspector_columns[1]:
