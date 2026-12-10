@@ -34,8 +34,8 @@ def extract_vendor(text: str) -> str:
 
 def extract_invoice_number(text: str) -> str:
     patterns = [
-        r"(?im)^\s*invoice\s*(?:number|no\.?|#)\s*[:\-]?\s*([A-Z0-9][A-Z0-9._/-]*)",
-        r"(?im)^\s*(?:invoice|bill)\s*#\s*[:\-]?\s*([A-Z0-9][A-Z0-9._/-]*)",
+        r"(?im)^\s*invoice\s*(?:number|no\.?|#)\s*[:\-]?\s*"
+        r"([A-Z0-9][A-Z0-9._/-]*)",
     ]
     for pattern in patterns:
         match = re.search(pattern, text)
@@ -46,11 +46,7 @@ def extract_invoice_number(text: str) -> str:
 
 def extract_invoice_date(text: str) -> str:
     patterns = [
-        r"(?im)^\s*invoice\s+date\s*[:\-]?\s*"
-        r"([A-Za-z]{3,9}\s+\d{1,2},?\s+\d{4}|\d{1,4}[\s./-]\d{1,2}[\s./-]\d{1,4})",
-        r"(?im)^\s*(?:issue|issued)\s+date\s*[:\-]?\s*"
-        r"([A-Za-z]{3,9}\s+\d{1,2},?\s+\d{4}|\d{1,4}[\s./-]\d{1,2}[\s./-]\d{1,4})",
-        r"(?im)^\s*date\s*[:\-]?\s*"
+        r"(?im)^\s*(?:invoice\s+date|date\s+issued)\s*[:\-]?\s*"
         r"([A-Za-z]{3,9}\s+\d{1,2},?\s+\d{4}|\d{1,4}[\s./-]\d{1,2}[\s./-]\d{1,4})",
     ]
     for pattern in patterns:
@@ -64,10 +60,8 @@ def extract_total_amount(text: str) -> str:
     pattern = re.compile(
         r"(?im)^\s*(?:"
         r"total\s+amount\s+due"
-        r"|grand\s+total"
-        r"|amount\s+due"
         r"|balance\s+due"
-        r"|total"
+        r"|grand\s+total"
         r")\s*[:\-]?\s*"
         r"(?:(?:USD|EUR|GBP|INR|CAD|AUD|JPY)\s*)?"
         r"([$€£₹¥]?\s*\d{1,3}(?:,\d{3})*(?:\.\d{2})?"
