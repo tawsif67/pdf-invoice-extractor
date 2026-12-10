@@ -34,8 +34,8 @@ def extract_vendor(text: str) -> str:
 
 def extract_invoice_number(text: str) -> str:
     patterns = [
-        r"(?im)^\s*invoice\s*(?:number|no\.?|#)\s*[:\-]?\s*"
-        r"([A-Z0-9][A-Z0-9._/-]*)",
+        r"(?im)\b(?:invoice\s*(?:number|no\.?|#)|inv\s*#)"
+        r"\s*[:\-]?\s*([A-Z0-9][A-Z0-9._/-]*)",
     ]
     for pattern in patterns:
         match = re.search(pattern, text)
@@ -46,7 +46,7 @@ def extract_invoice_number(text: str) -> str:
 
 def extract_invoice_date(text: str) -> str:
     patterns = [
-        r"(?im)^\s*(?:invoice\s+date|date\s+issued)\s*[:\-]?\s*"
+        r"(?im)\b(?:invoice\s+date|date\s+issued|date)\b\s*[:\-]?\s*"
         r"([A-Za-z]{3,9}\s+\d{1,2},?\s+\d{4}|\d{1,4}[\s./-]\d{1,2}[\s./-]\d{1,4})",
     ]
     for pattern in patterns:
